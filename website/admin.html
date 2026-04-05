@@ -1,0 +1,322 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Admin Portal — MAPSO Baseball</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+
+  <nav>
+    <a class="nav-logo" href="index.html">⚾ <span>MAPSO</span> Baseball</a>
+    <div class="nav-links">
+      <a href="index.html">Home</a>
+      <span id="user-name" style="color:#999;font-size:0.85rem;"></span>
+      <button class="btn btn-outline" id="sign-out-btn" style="display:none;" onclick="signOut()">Sign Out</button>
+    </div>
+  </nav>
+
+  <div class="admin-wrap">
+
+    <!-- Login gate -->
+    <div id="login-section">
+      <h2>League Organizer Portal</h2>
+      <p>Sign in with your organizer Google account to access bulk upload tools.</p>
+      <button class="google-btn" onclick="signInWithGoogle()">
+        <img src="https://www.gstatic.com/firebasejs/ui/2.0.0/images/auth/google.svg" alt="Google" />
+        Sign in with Google
+      </button>
+      <p id="login-error" style="color:#f87171;margin-top:16px;font-size:0.85rem;"></p>
+    </div>
+
+    <!-- Admin content (shown after login) -->
+    <div id="admin-section">
+      <h1>Admin Portal</h1>
+      <p class="subtitle">Upload rosters and schedules directly to Firestore.</p>
+
+      <!-- Roster Import -->
+      <div class="admin-card">
+        <h2>📋 Roster Import</h2>
+        <p>CSV format: <code style="color:#ccc;font-size:0.8rem;">firstName, lastName, jerseyNumber, teamName, parentName, parentPhone, parentEmail</code></p>
+        <div class="file-drop" id="roster-drop" onclick="document.getElementById('roster-file').click()">
+          <p><strong>Click to choose</strong> or drag a CSV file here</p>
+          <p style="margin-top:4px;">Roster CSV</p>
+        </div>
+        <input type="file" id="roster-file" accept=".csv,.txt" style="display:none" onchange="handleFile('roster', this)" />
+        <div id="roster-preview"></div>
+        <div id="roster-actions" style="display:none;margin-top:16px;">
+          <button class="btn btn-primary" onclick="importRoster()">Import Roster</button>
+          <button class="btn btn-outline" onclick="clearImport('roster')" style="margin-left:10px;">Clear</button>
+        </div>
+        <p id="roster-status" style="margin-top:12px;font-size:0.85rem;"></p>
+      </div>
+
+      <!-- Schedule Import -->
+      <div class="admin-card">
+        <h2>📅 Schedule Import</h2>
+        <p>CSV format: <code style="color:#ccc;font-size:0.8rem;">date (MM/DD/YYYY), time (H:MM AM), type (game/practice), teamName, title, locationName, locationAddress, notes</code></p>
+        <div class="file-drop" id="schedule-drop" onclick="document.getElementById('schedule-file').click()">
+          <p><strong>Click to choose</strong> or drag a CSV file here</p>
+          <p style="margin-top:4px;">Schedule CSV</p>
+        </div>
+        <input type="file" id="schedule-file" accept=".csv,.txt" style="display:none" onchange="handleFile('schedule', this)" />
+        <div id="schedule-preview"></div>
+        <div id="schedule-actions" style="display:none;margin-top:16px;">
+          <button class="btn btn-primary" onclick="importSchedule()">Import Schedule</button>
+          <button class="btn btn-outline" onclick="clearImport('schedule')" style="margin-left:10px;">Clear</button>
+        </div>
+        <p id="schedule-status" style="margin-top:12px;font-size:0.85rem;"></p>
+      </div>
+    </div>
+  </div>
+
+  <footer>
+    <p>© 2026 MAPSO Baseball. All rights reserved.</p>
+    <div class="footer-links">
+      <a href="index.html">Home</a>
+      <a href="privacy.html">Privacy Policy</a>
+    </div>
+  </footer>
+
+  <!-- Firebase SDK -->
+  <script type="module">
+    import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js';
+    import { getAuth, GoogleAuthProvider, signInWithPopup, signOut as fbSignOut, onAuthStateChanged }
+      from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js';
+    import { getFirestore, collection, doc, setDoc, getDocs, query, where, Timestamp }
+      from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js';
+
+    const firebaseConfig = {
+      apiKey:            "AIzaSyBevBep8NUsrUtoHJoXKjZQLANSQ_pSR0s",
+      authDomain:        "little-league-app-a316d.firebaseapp.com",
+      projectId:         "little-league-app-a316d",
+      storageBucket:     "little-league-app-a316d.firebasestorage.app",
+      messagingSenderId: "936557371182",
+      appId:             "1:936557371182:ios:0ce2d1f9f97d08c9d564bf"
+    };
+
+    const app  = initializeApp(firebaseConfig);
+    const auth = getAuth(app);
+    const db   = getFirestore(app);
+
+    // ── Auth state ──────────────────────────────────────────
+    onAuthStateChanged(auth, async (user) => {
+      if (!user) { showLogin(); return; }
+
+      // Verify organizer role in Firestore
+      const userDoc = await getDocs(query(collection(db, 'users'), where('__name__', '==', user.uid)));
+      const role = userDoc.docs[0]?.data()?.role ?? 'parent';
+      if (role !== 'organizer') {
+        document.getElementById('login-error').textContent = 'Access denied — organizer account required.';
+        await fbSignOut(auth);
+        return;
+      }
+      showAdmin(user.displayName ?? user.email);
+    });
+
+    function showLogin() {
+      document.getElementById('login-section').style.display = 'block';
+      document.getElementById('admin-section').style.display = 'none';
+      document.getElementById('sign-out-btn').style.display = 'none';
+      document.getElementById('user-name').textContent = '';
+    }
+
+    function showAdmin(name) {
+      document.getElementById('login-section').style.display = 'none';
+      document.getElementById('admin-section').style.display = 'block';
+      document.getElementById('sign-out-btn').style.display = 'inline-block';
+      document.getElementById('user-name').textContent = name;
+    }
+
+    // ── Sign in / out ────────────────────────────────────────
+    window.signInWithGoogle = async () => {
+      try {
+        await signInWithPopup(auth, new GoogleAuthProvider());
+      } catch (e) {
+        document.getElementById('login-error').textContent = e.message;
+      }
+    };
+
+    window.signOut = () => fbSignOut(auth);
+
+    // ── CSV Parsing ──────────────────────────────────────────
+    function parseCSV(text) {
+      const lines = text.split('\n').map(l => l.trim()).filter(Boolean);
+      if (lines.length < 2) return [];
+      return lines.slice(1).map(line => {
+        const fields = [];
+        let cur = '', inQ = false;
+        for (const ch of line) {
+          if (ch === '"') { inQ = !inQ; }
+          else if (ch === ',' && !inQ) { fields.push(cur.trim()); cur = ''; }
+          else cur += ch;
+        }
+        fields.push(cur.trim());
+        return fields;
+      });
+    }
+
+    function parseDateTime(dateStr, timeStr) {
+      const formats = [
+        [/(\d{1,2})\/(\d{1,2})\/(\d{4})/, (m) => `${m[3]}-${m[1].padStart(2,'0')}-${m[2].padStart(2,'0')}`],
+        [/(\d{4})-(\d{2})-(\d{2})/, (m) => `${m[1]}-${m[2]}-${m[3]}`],
+      ];
+      let iso = null;
+      for (const [re, fn] of formats) {
+        const m = dateStr.match(re);
+        if (m) { iso = fn(m); break; }
+      }
+      if (!iso) return null;
+      const d = new Date(`${iso} ${timeStr}`);
+      return isNaN(d.getTime()) ? null : d;
+    }
+
+    // ── Teams lookup ─────────────────────────────────────────
+    let teamsCache = null;
+    async function getTeams() {
+      if (teamsCache) return teamsCache;
+      const snap = await getDocs(collection(db, 'teams'));
+      teamsCache = {};
+      snap.forEach(d => { teamsCache[d.data().name.toLowerCase()] = d.id; });
+      return teamsCache;
+    }
+
+    // ── File handling ─────────────────────────────────────────
+    let parsedRoster = [], parsedSchedule = [];
+
+    window.handleFile = async (type, input) => {
+      const file = input.files[0];
+      if (!file) return;
+      const text = await file.text();
+      const rows = parseCSV(text);
+      const teams = await getTeams();
+
+      if (type === 'roster') {
+        parsedRoster = [];
+        const valid = [], errors = [];
+        rows.forEach((f, i) => {
+          const rowNum = i + 2;
+          if (f.length < 4) { errors.push({ row: rowNum, msg: 'Not enough columns' }); return; }
+          const [firstName, lastName, jerseyNumber, teamName, parentName='', parentPhone='', parentEmail=''] = f;
+          if (!firstName || !lastName) { errors.push({ row: rowNum, msg: 'Missing name' }); return; }
+          const teamId = teams[teamName.toLowerCase()];
+          if (!teamId) { errors.push({ row: rowNum, msg: `Team "${teamName}" not found` }); return; }
+          valid.push({ firstName, lastName, jerseyNumber, position: '', teamId, teamName,
+                       parentName, parentPhone, parentEmail, shareContactInfo: true });
+        });
+        parsedRoster = valid;
+        renderPreview('roster', valid, errors);
+      } else {
+        parsedSchedule = [];
+        const valid = [], errors = [];
+        rows.forEach((f, i) => {
+          const rowNum = i + 2;
+          if (f.length < 6) { errors.push({ row: rowNum, msg: 'Not enough columns' }); return; }
+          const [dateStr, timeStr, typeStr, teamName, title, locationName, locationAddress='', notes=''] = f;
+          const date = parseDateTime(dateStr, timeStr);
+          if (!date) { errors.push({ row: rowNum, msg: `Can't parse date "${dateStr} ${timeStr}"` }); return; }
+          const teamId = teams[teamName.toLowerCase()];
+          if (!teamId) { errors.push({ row: rowNum, msg: `Team "${teamName}" not found` }); return; }
+          if (!title)  { errors.push({ row: rowNum, msg: 'Missing title/opponent' }); return; }
+          const isGame = typeStr.toLowerCase() === 'game';
+          valid.push({ title: isGame ? `vs ${title}` : title, type: isGame ? 'Game' : 'Practice',
+                       teamId, teamName, date, locationName, locationAddress, notes,
+                       opponentName: isGame ? title : '', homeScore: 0, awayScore: 0 });
+        });
+        parsedSchedule = valid;
+        renderPreview('schedule', valid, errors);
+      }
+    };
+
+    function renderPreview(type, valid, errors) {
+      const container = document.getElementById(`${type}-preview`);
+      let html = '';
+
+      if (errors.length) {
+        html += `<p style="color:#f87171;font-size:0.8rem;margin-top:12px;">⚠ ${errors.length} row(s) skipped:</p>`;
+        html += '<ul style="margin:4px 0 12px;padding-left:16px;">';
+        errors.forEach(e => { html += `<li style="font-size:0.75rem;color:#999;">Row ${e.row}: ${e.msg}</li>`; });
+        html += '</ul>';
+      }
+
+      if (valid.length) {
+        html += `<table class="preview-table"><thead><tr>`;
+        if (type === 'roster') {
+          html += '<th>Name</th><th>Jersey</th><th>Team</th><th>Parent</th><th></th>';
+        } else {
+          html += '<th>Date</th><th>Type</th><th>Team</th><th>Title</th><th></th>';
+        }
+        html += '</tr></thead><tbody>';
+        valid.slice(0, 10).forEach(r => {
+          html += '<tr>';
+          if (type === 'roster') {
+            html += `<td>${r.firstName} ${r.lastName}</td><td>#${r.jerseyNumber}</td><td>${r.teamName}</td><td>${r.parentName}</td>`;
+          } else {
+            html += `<td>${r.date.toLocaleDateString()}</td><td>${r.type}</td><td>${r.teamName}</td><td>${r.title}</td>`;
+          }
+          html += `<td><span class="status-badge status-ok">✓</span></td></tr>`;
+        });
+        if (valid.length > 10) {
+          html += `<tr><td colspan="5" style="color:#999;font-size:0.75rem;padding:8px 10px;">… and ${valid.length - 10} more</td></tr>`;
+        }
+        html += '</tbody></table>';
+        document.getElementById(`${type}-actions`).style.display = 'block';
+      } else {
+        document.getElementById(`${type}-actions`).style.display = 'none';
+      }
+
+      container.innerHTML = html;
+    }
+
+    // ── Import to Firestore ────────────────────────────────────
+    window.importRoster = async () => {
+      const status = document.getElementById('roster-status');
+      status.style.color = '#999';
+      status.textContent = `Importing ${parsedRoster.length} players…`;
+      try {
+        await Promise.all(parsedRoster.map(p => {
+          const id = crypto.randomUUID();
+          return setDoc(doc(db, 'teams', p.teamId, 'players', id), { ...p, id, teamId: p.teamId });
+        }));
+        status.style.color = '#4ade80';
+        status.textContent = `✓ Imported ${parsedRoster.length} players successfully.`;
+        clearImport('roster');
+      } catch (e) {
+        status.style.color = '#f87171';
+        status.textContent = `Error: ${e.message}`;
+      }
+    };
+
+    window.importSchedule = async () => {
+      const status = document.getElementById('schedule-status');
+      status.style.color = '#999';
+      status.textContent = `Importing ${parsedSchedule.length} events…`;
+      try {
+        await Promise.all(parsedSchedule.map(e => {
+          const id = crypto.randomUUID();
+          return setDoc(doc(db, 'events', id), {
+            ...e, id,
+            date: Timestamp.fromDate(e.date)
+          });
+        }));
+        status.style.color = '#4ade80';
+        status.textContent = `✓ Imported ${parsedSchedule.length} events successfully.`;
+        clearImport('schedule');
+      } catch (e) {
+        status.style.color = '#f87171';
+        status.textContent = `Error: ${e.message}`;
+      }
+    };
+
+    window.clearImport = (type) => {
+      if (type === 'roster') { parsedRoster = []; }
+      else { parsedSchedule = []; }
+      document.getElementById(`${type}-preview`).innerHTML = '';
+      document.getElementById(`${type}-actions`).style.display = 'none';
+      document.getElementById(`${type}-file`).value = '';
+    };
+  </script>
+
+</body>
+</html>
